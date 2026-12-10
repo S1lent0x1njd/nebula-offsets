@@ -1,6 +1,7 @@
 {
-  "source": "https://raw.githubusercontent.com/4anti/Roblox-Offsets-ALL/main/endpoints/imtheo/FFlags.hpp",
-  "fetched_at": "2026-12-10T15:30:00Z",
-  "client_version": "version-a6be0dc9d0dd480e",
-  "uintptr_count": 15261
+  "source": "https://raw.githubusercontent.com/FFMChild/FFlags.hpp/refs/heads/main/fflag.hpp",
+  "fetched_at": "2026-12-10T12:43:03Z",
+  "client_version": "version-70bb79661b974de9",
+  "uintptr_count": 15286,
+  "versioned": true
 }
