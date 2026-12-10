@@ -59,7 +59,7 @@ jobs:
               echo "gate fail (uintptr=$entries): $url"
               continue
             fi
-            if grep -q "ClientVersion" "cand_$rank.hpp"; then has_ver=1; else has_ver=0; fi
+            if grep -qE 'ClientVersion[[:space:]]*=' "cand_$rank.hpp"; then has_ver=1; else has_ver=0; fi
             score=$((has_ver * 1000000 + entries))
             echo "pass: $url  entries=$entries versioned=$has_ver score=$score"
             if [ "$score" -gt "$best_score" ]; then
