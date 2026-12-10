@@ -11,13 +11,17 @@ Single source of truth for Roblox FFlag offsets consumed by **NebulaStrap**.
 
 `.github/workflows/mirror.yml` runs every 6 hours (`17 */6 * * *`) and on manual dispatch:
 
-1. Tries upstream dumpers in order: imtheo stable → imtheo dev → Roblox-Offsets-ALL
-   imtheo mirror → FFMChild → workers.dev → NtReadVirtualMemory → souloveryall.
-2. Sanity gate: body must contain `namespace FFlagOffsets` **and** at least 500
-   `uintptr_t` declarations.
-3. Gate pass → commit `FFlags.hpp` + `meta.json` only when content changed.
-   Gate fail on every source → workflow fails, previous good copy stays (a folder
-   never regresses to a broken snapshot).
+1. Tries 8 audited sources in order (live audit 2026-12-10 — dead endpoints removed):
+   imtheo origin → RAO imtheo mirror → FFMChild → RAO imtheo-dev → workers.dev →
+   NtReadVirtualMemory → RAO souloveryall → RAO workers-dev.
+2. Sanity gate per source: body must contain `namespace FFlagOffsets` **and** at
+   least 500 `uintptr_t` declarations.
+3. **Winner rule:** among gate-passers, prefer a source that embeds
+   `ClientVersion` (the app's version-mismatch guard needs it), then the one
+   with the most `uintptr_t` entries (flags accumulate → more ≈ newer dump).
+4. Winner committed as `FFlags.hpp` + `meta.json` only when content changed.
+   All sources failing the gate → workflow fails, previous good copy stays
+   (the repo never regresses to a broken snapshot).
 
 ## Consumers
 

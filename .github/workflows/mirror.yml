@@ -15,34 +15,70 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fetch newest offsets (sanity-gated)
+      # Source order = live audit 2026-12-10 (dead endpoints removed):
+      #   1. imtheo origin        - freshest when reachable; 404s fall through
+      #   2. RAO imtheo mirror    - GitHub-hosted, verified=True, 6h cadence
+      #   3. FFMChild             - manual daily-ish upload, most entries so far
+      #   4. RAO imtheo-dev       - dev twin of the origin dump
+      #   5. workers.dev direct   - format B, no embedded version
+      #   6. NtReadVirtualMemory  - format B, no embedded version
+      #   7. RAO souloveryall     - only surviving souloveryall path
+      #   8. RAO workers-dev      - GitHub copy of #5
+      # Removed (404 on audit): dev.imtheo direct, souloveryall direct, AE12IA.
+      # Winner rule: among gate-passers prefer one that EMBEDS a ClientVersion
+      # (the app's version-mismatch guard needs it), then the MOST uintptr_t
+      # entries (flags accumulate -> more entries ~= newer dump).
+      - name: Fetch, gate, pick newest
         run: |
-          set -euo pipefail
+          set -uo pipefail
           SOURCES="
           https://offsets.imtheo.lol/FFlags.hpp
-          https://dev.imtheo.lol/Offsets/FFlags.hpp
           https://raw.githubusercontent.com/4anti/Roblox-Offsets-ALL/main/endpoints/imtheo/FFlags.hpp
           https://raw.githubusercontent.com/FFMChild/FFlags.hpp/refs/heads/main/fflag.hpp
+          https://raw.githubusercontent.com/4anti/Roblox-Offsets-ALL/main/endpoints/imtheo-dev/FFlags.hpp
           https://offsets.ntgetwritewatch.workers.dev/FFlags.hpp
           https://raw.githubusercontent.com/NtReadVirtualMemory/Roblox-Offsets-Website/main/FFlags.hpp
-          https://raw.githubusercontent.com/souloveryall/offsets.hpp/main/Offsets.hpp
+          https://raw.githubusercontent.com/4anti/Roblox-Offsets-ALL/main/endpoints/souloveryall/Offsets.hpp
+          https://raw.githubusercontent.com/4anti/Roblox-Offsets-ALL/main/endpoints/workers-dev/FFlags.hpp
           "
+          best_score=-1
+          best_url=""
+          rank=0
           for url in $SOURCES; do
-            echo "trying $url"
-            if curl -fsSL --max-time 30 -A "nebula-offsets-mirror/1.0" "$url" -o candidate.hpp; then
-              if grep -q "namespace FFlagOffsets" candidate.hpp && [ "$(grep -o "uintptr_t" candidate.hpp | wc -l)" -ge 500 ]; then
-                echo "SOURCE=$url" >> "$GITHUB_ENV"
-                mv candidate.hpp FFlags.hpp
-                echo "accepted $url"
-                exit 0
-              fi
-              echo "rejected by gate (namespace/uintptr count): $url"
-            else
+            rank=$((rank + 1))
+            if ! curl -fsSL --max-time 30 -A "nebula-offsets-mirror/1.0" "$url" -o "cand_$rank.hpp"; then
               echo "fetch failed: $url"
+              continue
+            fi
+            if ! grep -q "namespace FFlagOffsets" "cand_$rank.hpp"; then
+              echo "gate fail (namespace): $url"
+              continue
+            fi
+            entries=$(grep -o "uintptr_t" "cand_$rank.hpp" | wc -l)
+            if [ "$entries" -lt 500 ]; then
+              echo "gate fail (uintptr=$entries): $url"
+              continue
+            fi
+            if grep -q "ClientVersion" "cand_$rank.hpp"; then has_ver=1; else has_ver=0; fi
+            score=$((has_ver * 1000000 + entries))
+            echo "pass: $url  entries=$entries versioned=$has_ver score=$score"
+            if [ "$score" -gt "$best_score" ]; then
+              best_score=$score
+              best_url="$url"
+              best_file="cand_$rank.hpp"
+              best_entries=$entries
+              best_ver=$has_ver
             fi
           done
-          echo "ALL SOURCES FAILED"
-          exit 1
+          if [ -z "$best_url" ]; then
+            echo "ALL SOURCES FAILED THE GATE"
+            exit 1
+          fi
+          mv "$best_file" FFlags.hpp
+          echo "SOURCE=$best_url" >> "$GITHUB_ENV"
+          echo "ENTRIES=$best_entries" >> "$GITHUB_ENV"
+          echo "VERSIONED=$best_ver" >> "$GITHUB_ENV"
+          echo "WINNER: $best_url (entries=$best_entries versioned=$best_ver)"
 
       - name: Write meta.json
         run: |
@@ -56,7 +92,8 @@ jobs:
               "source": os.environ.get("SOURCE", "unknown"),
               "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "client_version": ver.group(1) if ver else None,
-              "uintptr_count": len(re.findall(r"uintptr_t", body)),
+              "uintptr_count": int(os.environ.get("ENTRIES", "0")),
+              "versioned": os.environ.get("VERSIONED") == "1",
           }
           pathlib.Path("meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
           print(meta)
@@ -68,7 +105,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add FFlags.hpp meta.json
           if git diff --cached --quiet; then
-            echo "no changes - upstream has not produced a new build"
+            echo "no changes - winner matches current content"
           else
             VER=$(python3 -c "import json;print(json.load(open('meta.json'))['client_version'])")
             git commit -m "offsets mirror: ${VER:-unknown}"
